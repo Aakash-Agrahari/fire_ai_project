@@ -86,9 +86,6 @@ A row is skipped, and listed at the end with its line number, if:
 The remaining rows still run. A blank `stock_after_kg` is allowed. I tested it on a file with an unreadable quantity, a negative quantity, an unknown type and a wrong stock balance:
 
 ```
-STOCK BALANCE DOES NOT ADD UP (check the notebook for these rows)
-  - line 7 (Katarni): stock should be 180 kg but the file says 999 kg
-
 ROWS SKIPPED
   - line 4: a date or number could not be read
   - line 5: quantity -40.0 must be above zero
@@ -112,4 +109,4 @@ The stock balance check only reports the mismatch. It does not correct anything,
 
 ## Demo video
 
-[LINK TO 3-MINUTE SCREEN RECORDING]
+Video Google Drive Link: https://drive.google.com/file/d/1y9MVCaseEmdmiyinOBcx1whzwH-tRQ7J/view?usp=sharing
