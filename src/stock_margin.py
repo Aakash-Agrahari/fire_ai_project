@@ -134,7 +134,7 @@ def print_report(results, first_day, last_day, span_days, rejected, balance_note
     print(f"Period: {first_day} to {last_day} ({span_days} days)\n")
 
     print("MARGIN PER VARIETY (weighted average, NPR per kg)")
-    print(f"{'Variety':<14}{'Buy kg':>9}{'Sell kg':>9}   {'Margin NPR':>9}{'Margin %':>10}   Note")
+    print(f"{'Variety':<14}{'Buy/kg':>9}{'Sell/kg':>9}   {'Margin NPR':>9}{'Margin %':>10}   Note")
     for r in sorted(results, key=lambda r: (r["margin"] is None, -(r["margin"] or 0))):
         note = ""
         if r["margin"] is None:
