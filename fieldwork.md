@@ -7,7 +7,7 @@
 **Reference date:** 5 December 2026
 
 
-## Field visit record (20 minutes)
+## Field visit record (30 minutes)
 
 **Visit date:** 5th December
 **Start time:** 9:00  
@@ -51,7 +51,11 @@
 I expected the main difficulty to be recording transactions. What surprised me was that the bigger challenge may be making decisions from the records. Binod already writes down purchases and sales, but the notebook does not quickly tell him which variety has the best margin or which stock may run out soon. A simple summary and warning could therefore be more useful than building a complicated billing system.
 
 
-## How the data.csv was collected
+## How the data.csv was prepared
 
-**1. All the data in this file is of the entire November month.**
-**2. The data is collected from the ledger where he have listed his sales/purchase resords.**
+1. The dataset covers November 2026 and contains purchase and sale transactions across five rice varieties.
+2. All quantities and stock balances are represented in kilograms (kg), and prices are represented in Nepalese rupees per kilogram (NPR/kg).
+3. The transaction quantities are entered directly as kilogram values in the dataset.
+4. No transactions are included for November 8 (Diwali) or November 11 (Bhai Tika). Shop was closed.
+5. The `stock_after_kg` column shows the remaining stock after each transaction. Purchases increase stock and sales decrease stock, with balances tracked separately for each variety.
+
