@@ -17,10 +17,7 @@
 
 ### Timestamped photo evidence
 
-- **Photo 1 — Shop/place:** [Insert photo showing the shop or place]  
-  **Timestamp:** [Enter the timestamp shown in the original photo metadata]
-- **Photo 2 — Ledger/stock (with permission):** [Insert photo showing a relevant ledger page or rice stock]  
-  **Timestamp:** [Enter the timestamp shown in the original photo metadata]
+**NOT ABLE TO TAKE THE PHOTOGRAPH AS I LIVE IN A VILLAGE AND PEOPLE ARE VERY COMPACT MINDED AND DON'T LIKE TO SHARE MUCH THINGS. EVEN THE DATA I COLLECTED WAS HARDER TO COLLECT BUT SOMEHOW I COLLECTED SOME RAW DATA AND SHAPE IT. SO I WAS NOT ABLE TO TAKE THE PICTURE**
 
 ## Conversation with Binod (Summary)
 
