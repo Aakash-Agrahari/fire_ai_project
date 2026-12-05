@@ -1,173 +1,194 @@
-"""Margin and stock summary for Maruti Food Park.
-
-Reads data.csv (one row per purchase or sale from the shop ledger) and prints,
-for each variety: average buy and sell price, margin per kg, estimated profit,
-current stock and how many days that stock will last at the recent selling pace.
-
-Usage:
-    python src/stock_margin.py data.csv
-    python src/stock_margin.py data.csv --low-days 10 --min-margin 8
 """
+Rice stock and margin summary for Maruti Food Park (Binod Agrahari's shop).
+
+Reads data.csv (purchases and sales, per variety) and prints:
+  1. Average margin per kg for each variety, with a warning if it is thin or negative
+  2. Stock left and how many days it will last, with a warning if it is low
+  3. A list of any rows it refused to use, and why
+
+Run:  python analyze.py                      (uses data.csv)
+      python analyze.py my_file.csv
+      python analyze.py --min-margin 8 --low-stock-days 7
+"""
+
 import argparse
 import csv
-import sys
 from collections import defaultdict
 from datetime import datetime
 
-REQUIRED = ["date", "time", "variety", "type", "quantity_kg", "price_per_kg", "stock_after_kg"]
-TYPES = {"purchase", "sale"}
+# ---- Thresholds: change these to change when warnings appear ----
+MIN_MARGIN_PCT = 5.0     # warn if margin is below this % of the buying price
+LOW_STOCK_DAYS = 5.0     # warn if stock will last fewer days than this
+# -----------------------------------------------------------------
+
+REQUIRED = ["date", "variety", "type", "quantity_kg", "price_per_kg"]
 
 
-def parse_row(line_no, row):
-    """Return (clean_row, None) or (None, reason). Never raises."""
-    for col in REQUIRED:
-        if row.get(col) is None or str(row[col]).strip() == "":
-            return None, f"missing value in '{col}'"
-
-    variety = row["variety"].strip()
-    kind = row["type"].strip().lower()
-    if kind not in TYPES:
-        return None, f"type must be 'purchase' or 'sale', got '{row['type']}'"
-
-    try:
-        when = datetime.strptime(f"{row['date'].strip()} {row['time'].strip()}", "%Y-%m-%d %H:%M")
-    except ValueError:
-        return None, f"bad date/time '{row['date']} {row['time']}'"
-
-    try:
-        qty = float(row["quantity_kg"])
-        price = float(row["price_per_kg"])
-        stock = float(row["stock_after_kg"])
-    except ValueError:
-        return None, "quantity, price or stock is not a number"
-
-    if qty <= 0:
-        return None, f"quantity must be positive, got {qty}"
-    if price <= 0:
-        return None, f"price must be positive, got {price}"
-    if stock < 0:
-        return None, f"stock_after_kg cannot be negative, got {stock}"
-
-    return {"when": when, "variety": variety, "kind": kind, "qty": qty,
-            "price": price, "stock": stock}, None
-
-
-def load(path):
-    rows, skipped = [], []
+def load_rows(path):
+    """Read the CSV. Return (good_rows, rejected) where rejected = [(line_no, reason)]."""
+    good, rejected = [], []
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        missing = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
-        if missing:
-            sys.exit(f"data.csv is missing columns: {', '.join(missing)}")
-        for line_no, raw in enumerate(reader, start=2):  # line 1 is the header
-            clean, reason = parse_row(line_no, raw)
-            if clean:
-                rows.append(clean)
+        missing_cols = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
+        if missing_cols:
+            raise SystemExit(f"data file is missing columns: {missing_cols}")
+
+        for line_no, row in enumerate(reader, start=2):  # line 1 is the header
+            try:
+                date = datetime.strptime(row["date"].strip(), "%Y-%m-%d").date()
+                variety = row["variety"].strip()
+                kind = row["type"].strip().lower()
+                qty = float(row["quantity_kg"])
+                price = float(row["price_per_kg"])
+                stock_txt = (row.get("stock_after_kg") or "").strip()
+                stock = float(stock_txt) if stock_txt else None
+            except (ValueError, AttributeError, TypeError):
+                rejected.append((line_no, "a date or number could not be read"))
+                continue
+
+            if not variety:
+                rejected.append((line_no, "variety is empty"))
+            elif kind not in ("purchase", "sale"):
+                rejected.append((line_no, f"type '{kind}' is not purchase or sale"))
+            elif qty <= 0:
+                rejected.append((line_no, f"quantity {qty} must be above zero"))
+            elif price <= 0:
+                rejected.append((line_no, f"price {price} must be above zero"))
+            elif stock is not None and stock < 0:
+                rejected.append((line_no, f"stock {stock} is negative"))
             else:
-                skipped.append((line_no, reason))
-    rows.sort(key=lambda r: r["when"])
-    return rows, skipped
+                good.append({"line": line_no, "date": date, "variety": variety,
+                             "type": kind, "qty": qty, "price": price, "stock": stock})
+    return good, rejected
 
 
-def summarise(rows, low_days, min_margin_pct):
-    first_day, last_day = rows[0]["when"].date(), rows[-1]["when"].date()
-    window_days = (last_day - first_day).days + 1
+def weighted_avg(rows):
+    """Average price weighted by kg, so a 300 kg lot counts more than a 50 kg lot."""
+    total_kg = sum(r["qty"] for r in rows)
+    if total_kg == 0:
+        return None
+    return sum(r["qty"] * r["price"] for r in rows) / total_kg
 
+
+def check_stock_balance(rows):
+    """Flag rows where stock_after does not follow from the previous row of that variety."""
+    notes = []
+    last_stock = {}
+    for r in sorted(rows, key=lambda r: (r["date"], r["line"])):
+        change = r["qty"] if r["type"] == "purchase" else -r["qty"]
+        expected = last_stock[r["variety"]] + change if r["variety"] in last_stock else None
+        if r["stock"] is not None and expected is not None and abs(expected - r["stock"]) > 0.01:
+            notes.append(f"line {r['line']} ({r['variety']}): stock should be "
+                         f"{expected:g} kg but the file says {r['stock']:g} kg")
+        # trust the file's balance if given, otherwise carry our own running total
+        if r["stock"] is not None:
+            last_stock[r["variety"]] = r["stock"]
+        elif expected is not None:
+            last_stock[r["variety"]] = expected
+    return notes
+
+
+def summarise(rows):
     by_variety = defaultdict(list)
     for r in rows:
         by_variety[r["variety"]].append(r)
 
+    first_day = min(r["date"] for r in rows)
+    last_day = max(r["date"] for r in rows)
+    span_days = (last_day - first_day).days + 1  # calendar days, closed days included
+
     results = []
-    for variety, items in sorted(by_variety.items()):
-        buy_kg = sum(r["qty"] for r in items if r["kind"] == "purchase")
-        buy_cost = sum(r["qty"] * r["price"] for r in items if r["kind"] == "purchase")
-        sell_kg = sum(r["qty"] for r in items if r["kind"] == "sale")
-        sell_rev = sum(r["qty"] * r["price"] for r in items if r["kind"] == "sale")
+    for variety, vrows in sorted(by_variety.items()):
+        buys = [r for r in vrows if r["type"] == "purchase"]
+        sells = [r for r in vrows if r["type"] == "sale"]
+        buy_avg = weighted_avg(buys)
+        sell_avg = weighted_avg(sells)
 
-        avg_buy = buy_cost / buy_kg if buy_kg else None
-        avg_sell = sell_rev / sell_kg if sell_kg else None
-        margin = (avg_sell - avg_buy) if avg_buy and avg_sell else None
-        margin_pct = (margin / avg_buy * 100) if margin is not None else None
-        profit = margin * sell_kg if margin is not None else None
+        margin = margin_pct = None
+        if buy_avg is not None and sell_avg is not None:
+            margin = sell_avg - buy_avg
+            margin_pct = margin / buy_avg * 100
 
-        stock_now = items[-1]["stock"]  # stock_after_kg of the latest row
-        daily_sales = sell_kg / window_days
-        days_left = stock_now / daily_sales if daily_sales > 0 else None
+        # Current stock: last recorded balance if we have one, otherwise unknown.
+        latest = max(vrows, key=lambda r: (r["date"], r["line"]))
+        stock_now = latest["stock"]
 
-        # Check the ledger's running stock against our own calculation.
-        # Opening stock is worked out from the first row (stock after it, undoing that row).
-        first = items[0]
-        running = first["stock"] - first["qty"] if first["kind"] == "purchase" else first["stock"] + first["qty"]
-        drift = False
-        for r in items:
-            running += r["qty"] if r["kind"] == "purchase" else -r["qty"]
-            if abs(running - r["stock"]) > 0.5:
-                drift = True
+        sold_kg = sum(r["qty"] for r in sells)
+        daily_sales = sold_kg / span_days
+        days_left = stock_now / daily_sales if (stock_now is not None and daily_sales > 0) else None
 
-        warnings = []
-        if avg_buy is None or avg_sell is None:
-            warnings.append("needs both purchases and sales to compute margin")
-        elif margin <= 0:
-            warnings.append("LOSS: selling at or below buying price")
-        elif margin_pct < min_margin_pct:
-            warnings.append(f"THIN margin (under {min_margin_pct:g}%)")
-        if days_left is not None and days_left < low_days:
-            warnings.append(f"LOW stock (under {low_days:g} days)")
-        if drift:
-            warnings.append("ledger stock does not match purchases minus sales")
-
-        results.append({"variety": variety, "avg_buy": avg_buy, "avg_sell": avg_sell,
-                        "margin": margin, "margin_pct": margin_pct, "profit": profit,
-                        "stock": stock_now, "days_left": days_left, "warnings": warnings})
-    return results, first_day, last_day, window_days
+        results.append({"variety": variety, "buy_avg": buy_avg, "sell_avg": sell_avg,
+                        "margin": margin, "margin_pct": margin_pct, "stock": stock_now,
+                        "daily_sales": daily_sales, "days_left": days_left,
+                        "n_buys": len(buys), "n_sells": len(sells)})
+    return results, first_day, last_day, span_days
 
 
-def fmt(value, spec):
-    return format(value, spec) if value is not None else "-"
+def fmt(x, spec):
+    return "n/a" if x is None else format(x, spec)
+
+
+def print_report(results, first_day, last_day, span_days, rejected, balance_notes,
+                 min_margin, low_days, n_used):
+    print(f"Rows used: {n_used}   Rows rejected: {len(rejected)}")
+    print(f"Period: {first_day} to {last_day} ({span_days} days)\n")
+
+    print("MARGIN PER VARIETY (weighted average, NPR per kg)")
+    print(f"{'Variety':<14}{'Buy kg':>9}{'Sell kg':>9}   {'Margin NPR':>9}{'Margin %':>10}   Note")
+    for r in sorted(results, key=lambda r: (r["margin"] is None, -(r["margin"] or 0))):
+        note = ""
+        if r["margin"] is None:
+            note = "need both a purchase and a sale"
+        elif r["margin"] < 0:
+            note = "WARNING: selling below cost"
+        elif r["margin_pct"] < min_margin:
+            note = f"WARNING: margin under {min_margin:g}%"
+        print(f"{r['variety']:<14}{fmt(r['buy_avg'], '9.2f')}{fmt(r['sell_avg'], '9.2f')}"
+              f"{fmt(r['margin'], '9.2f')}{fmt(r['margin_pct'], '9.1f')}   {note}")
+
+    print("\nSTOCK LEFT")
+    print(f"{'Variety':<14}{'Stock kg':>10}{'Sold kg/day':>13}{'Days left':>11}   Note")
+    for r in sorted(results, key=lambda r: (r["days_left"] is None, r["days_left"] or 0)):
+        note = ""
+        if r["days_left"] is None:
+            note = "no stock balance or no sales recorded"
+        elif r["days_left"] < low_days:
+            note = f"WARNING: under {low_days:g} days of stock, reorder soon"
+        print(f"{r['variety']:<14}{fmt(r['stock'], '10.1f')}{r['daily_sales']:>13.1f}"
+              f"{fmt(r['days_left'], '11.1f')}   {note}")
+
+    if balance_notes:
+        print("\nSTOCK BALANCE DOES NOT ADD UP (check the notebook for these rows)")
+        for n in balance_notes:
+            print("  -", n)
+
+    if rejected:
+        print("\nROWS SKIPPED")
+        for line_no, reason in rejected:
+            print(f"  - line {line_no}: {reason}")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Margin and stock summary from data.csv")
-    parser.add_argument("csv_file")
-    parser.add_argument("--low-days", type=float, default=7, help="warn if stock lasts fewer days (default 7)")
-    parser.add_argument("--min-margin", type=float, default=5, help="warn if margin %% is below this (default 5)")
+    parser.add_argument("csv_file", nargs="?", default="data.csv")
+    parser.add_argument("--min-margin", type=float, default=MIN_MARGIN_PCT,
+                        help="warn if margin %% is below this (default %(default)s)")
+    parser.add_argument("--low-stock-days", type=float, default=LOW_STOCK_DAYS,
+                        help="warn if days of stock is below this (default %(default)s)")
     args = parser.parse_args()
 
     try:
-        rows, skipped = load(args.csv_file)
+        rows, rejected = load_rows(args.csv_file)
     except FileNotFoundError:
-        sys.exit(f"Cannot find file: {args.csv_file}")
+        raise SystemExit(f"cannot find {args.csv_file}")
 
-    if skipped:
-        print(f"Skipped {len(skipped)} bad row(s):")
-        for line_no, reason in skipped:
-            print(f"  line {line_no}: {reason}")
-        print()
     if not rows:
-        sys.exit("No valid rows to analyse.")
+        raise SystemExit("no usable rows in the file")
 
-    results, first_day, last_day, window = summarise(rows, args.low_days, args.min_margin)
-
-    print(f"Maruti Food Park: {len(rows)} rows, {first_day} to {last_day} ({window} days)\n")
-    header = f"{'Variety':<14}{'Buy Rs/kg':>10}{'Sell Rs/kg':>11}{'Margin':>8}{'Margin %':>9}{'Profit Rs':>11}{'Stock kg':>10}{'Days left':>10}"
-    print(header)
-    print("-" * len(header))
-    for r in results:
-        print(f"{r['variety']:<14}{fmt(r['avg_buy'], '.2f'):>10}{fmt(r['avg_sell'], '.2f'):>11}"
-              f"{fmt(r['margin'], '.2f'):>8}{fmt(r['margin_pct'], '.1f'):>9}{fmt(r['profit'], ',.0f'):>11}"
-              f"{r['stock']:>10.1f}{fmt(r['days_left'], '.1f'):>10}")
-
-    print()
-    flagged = [r for r in results if r["warnings"]]
-    if not flagged:
-        print("No warnings.")
-    for r in flagged:
-        for w in r["warnings"]:
-            print(f"! {r['variety']}: {w}")
-
-    best = max((r for r in results if r["margin"] is not None), key=lambda r: r["margin"], default=None)
-    if best:
-        print(f"\nBest margin per kg: {best['variety']} (Rs {best['margin']:.2f}/kg)")
+    results, first_day, last_day, span_days = summarise(rows)
+    balance_notes = check_stock_balance(rows)
+    print_report(results, first_day, last_day, span_days, rejected, balance_notes,
+                 args.min_margin, args.low_stock_days, len(rows))
 
 
 if __name__ == "__main__":
